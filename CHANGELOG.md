@@ -32,6 +32,9 @@ When releasing, please add the new-release-boilerplate to docs/pallas/CHANGELOG.
     `compiler_options` still apply; inside another `jit` they are ignored
     (logged at `WARNING` when `jax_log_compiles` is enabled). Previously this
     raised a `ValueError`.
+  * With CUDA 13.4 or newer, AutoPGLE (`jax_enable_pgle`) no longer disables
+    command buffers (CUDA graphs) when compiling modules to collect profile
+    data. Set `jax_pgle_command_buffers` to `disable` for the old behavior.
 * Bug fixes
 
 ## JAX 0.12.1 (November 18, 2026)

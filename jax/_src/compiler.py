@@ -545,6 +545,45 @@ def compile_or_get_cached(
     )
 
 
+# XLA can only achieve full CUDA-graph-node <-> HLO op attribution with 13.4+
+@util.cache(max_size=None, trace_context_in_key=False)
+def _cuda_supports_pgle_with_command_buffers() -> bool:
+  cuda_versions = lib.cuda_versions
+  if cuda_versions is None:
+    return False
+  try:
+    version = min(cuda_versions.cuda_runtime_build_version(),
+                  cuda_versions.cuda_runtime_get_version(),
+                  cuda_versions.cuda_driver_get_version())
+  except Exception:  # pylint: disable=broad-except
+    return False
+  return version >= 13040
+
+
+def _pgle_profiling_option_overrides(
+    backend: xc.Client,
+) -> list[tuple[str, Any]]:
+  """Returns XLA option overrides for compiling to collect PGLE data."""
+  mode = config.pgle_command_buffers.value
+  if mode == "auto":
+    keep_command_buffers = (
+        "cuda" in backend.platform_version
+        and _cuda_supports_pgle_with_command_buffers())
+  else:
+    keep_command_buffers = mode == "enable"
+  if keep_command_buffers:
+    # Keep command buffers enabled while the profiler is active, and record
+    # the HLO annotation of each CUDA graph node so that the profile can
+    # attribute the work inside graphs to HLO ops.
+    return [
+        ("xla_enable_command_buffers_during_profiling", True),
+        ("xla_gpu_enable_command_buffer_telemetry", True),
+    ]
+  # Without command buffer telemetry the profiler cannot attribute the work
+  # inside CUDA graphs to HLO ops (b/376647494), so disable command buffers.
+  return [("xla_gpu_enable_command_buffer", "")]
+
+
 # When PGLE is enabled there might be 3 types of situations:
 # 1. PGLE optimized module (the one which was recompiled with FDO profile) is
 # in the persistent cache. In this case the module should be returned from
@@ -587,18 +626,16 @@ def _resolve_compilation_strategy(
     # This can be None if cache key generation fails.
     pgle_optimized_cache_key = get_cache_key(compile_options,
                                              override_fdo_profile=b"pgle profiled")
-    # TODO(b/376647494): remove the workaround when the bug is fixed; the JAX
-    # profiler cannot collect sufficiently detailed profile data for PGLE if
-    # command buffers / CUDA graphs are enabled. Therefore disable command
-    # buffers when compiling for PGLE data collection, but not if AutoPGLE is
-    # not enabled, and not when re-compiling using PGLE data. This condition
-    # includes `compilation_cache_expect_pgle` so that slow-to-compile modules
-    # that are not executed often enough to trigger re-compilation will still
-    # be cached between an "enable_pgle" run and an "expect_pgle" run.
+    # The first-pass compilation, which is used to collect PGLE data, differs
+    # from a regular compilation in how it treats command buffers (CUDA
+    # graphs); see `_pgle_profiling_option_overrides`. This is not applied when
+    # re-compiling using PGLE data. This condition includes
+    # `compilation_cache_expect_pgle` so that slow-to-compile modules that are
+    # not executed often enough to trigger re-compilation will still be cached
+    # between an "enable_pgle" run and an "expect_pgle" run.
     first_pass_compile_options = copy.deepcopy(compile_options)
-    first_pass_compile_options.env_option_overrides += [
-      ("xla_gpu_enable_command_buffer", ""),
-    ]
+    first_pass_compile_options.env_option_overrides += (
+        _pgle_profiling_option_overrides(backend))
   else:
     pgle_optimized_cache_key = None
     first_pass_compile_options = compile_options

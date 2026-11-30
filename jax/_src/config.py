@@ -1690,6 +1690,24 @@ pgle_aggregation_percentile = int_state(
          'PGLE is used.',
 )
 
+pgle_command_buffers = enum_state(
+    name='jax_pgle_command_buffers',
+    enum_values=['auto', 'enable', 'disable'],
+    default='auto',
+    help=(
+        'Whether to keep XLA command buffers (CUDA graphs) enabled when '
+        'compiling modules for PGLE data collection. "enable" keeps them and '
+        'turns on XLA\'s command buffer telemetry so that the work inside '
+        'CUDA graphs is attributed to HLO ops in the profile. "disable" turns '
+        'command buffers off when compiling for profile collection, which was '
+        'the behavior before this option was added. "auto" behaves like '
+        '"enable" if JAX was built with, and runs on, CUDA 13.4 or newer, and '
+        'like "disable" otherwise.'
+    ),
+    include_in_jit_key=True,
+    include_in_trace_context=True,
+)
+
 enable_compilation_cache = bool_state(
     name='jax_enable_compilation_cache',
     default=True,
